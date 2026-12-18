@@ -338,7 +338,7 @@ Forma na sajtu mora obezbijediti:
 
 Za svaku stavku:
 
-- naziv je obavezan;
+- naziv je obavezan i može imati najviše 50 znakova poslije postojećeg uklanjanja rubnih razmaka; za kompatibilnost sa API .NET XSD provjerom brojati UTF-16 kodne jedinice (`value.length` u JavaScript-u), ne bajtove niti escape-ovani XML; bez automatskog skraćivanja;
 - količina mora biti veća od nule;
 - bruto jedinična cijena ne može biti negativna;
 - PDV stopa mora biti dozvoljena i odgovarati statusu firme/artikla;
@@ -555,6 +555,8 @@ Sajt ne treba sam da konstruiše `SubseqDelivType`. On Fiscal API-ju dostavlja p
 ---
 
 ## 13. Obrada grešaka
+
+Lokalna dopuna, bez produkcionog deploymenta: predug `items[index].name` pri kreiranju ili slanju starijeg nacrta vraća HTTP 400 sa `error.code = VALIDATION_ERROR` i detaljem `error.details[].code = ITEM_NAME_TOO_LONG`, `field = items[index].name` (indeks od nule). Poruka: „Naziv stavke za fiskalizaciju može imati najviše 50 znakova, uključujući razmake.“ Prazan naziv ostaje `ITEM_NAME_REQUIRED`. Označiti konkretnu stavku i prikazati poruku, bez automatskog ponovnog slanja ili skraćivanja. Ne mijenjati već sačuvan dokument ručno; prvo provjeriti sve prethodne pokušaje i uspješne odgovore. Potpun ugovor i postupak za stare nacrte: [`PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md`](PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md).
 
 Sajt mora obraditi:
 

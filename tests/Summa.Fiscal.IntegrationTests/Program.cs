@@ -66,6 +66,7 @@ await VerifyOrderSummaryEndpointPermissionsAsync();
 AdminReviewChecks.AuthorizationAndCalendar();
 await AdminReviewChecks.PlatformReaderAsync();
 await AdminReviewChecks.RequestJournalAsync();
+await ItemNameApiChecks.RunAsync();
 await AdvancePostgreSqlChecks.RunAsync();
 
 static async Task VerifyAdvanceEndpointPermissionsAsync()

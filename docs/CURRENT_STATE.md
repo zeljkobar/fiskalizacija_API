@@ -1,5 +1,15 @@
 # CURRENT STATE
 
+## Lokalna dopuna — provjera dužine naziva stavke
+
+Implementirana je zajednička Application provjera naziva stavke: obavezan naziv, najviše 50 UTF-16 kodnih jedinica, usklađeno sa lokalnim .NET validatorom zvaničnog PU `String50SType`. Predug naziv sada vraća HTTP 400 / `VALIDATION_ERROR`, sa detaljem `ITEM_NAME_TOO_LONG` i tačnim poljem `items[index].name`, umjesto dosadašnjeg pada kroz XSD i HTTP 500.
+
+Provjera važi prije čuvanja/numeracije novog nacrta i prije sertifikata/slanja starijeg neposlatog ili neuspjelog računa. Nema automatskog skraćivanja niti promjene iznosa, negativnih korekcija ili postojeće normalizacije. Odbijanje starijeg računa ima audit sa correlation ID-jem. Oporavak iz već uspješnog PU odgovora i zaštita od nepoznatog/višestrukog ishoda ostaju prioritet, bez novog slanja.
+
+Dodati su contract/XSD i API controller/middleware testovi (49/50/51/66 znakova, Unicode, tačno polje greške, bez rezervacije broja/čuvanja, stari nacrt, storno i oporavak). Detaljan ugovor i uputstvo za sajt su u [`PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md`](PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md). Nema migracije ni backfill-a; produkcija i `knjigovodstvoonline` nijesu mijenjani ovom dopunom. Deployment nije izvršen.
+
+Lokalni build je prošao bez grešaka/upozorenja; contract i integracioni testovi su prošli, uključujući postojeće PostgreSQL regresije na privremenoj lokalnoj bazi koja je potom uklonjena. Opciona provjera sa razvojnim PFX-om je preskočena jer nije konfigurisan. Nije bilo slanja PU.
+
 ## Datum presjeka
 
 18.11.2026. (lokalni razvoj); prethodni produkcioni presjek ostaje istorijski potvrđeno stanje.

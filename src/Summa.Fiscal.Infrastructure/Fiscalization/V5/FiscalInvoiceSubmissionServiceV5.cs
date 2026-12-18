@@ -90,6 +90,24 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
             }
         }
 
+        if (invoice.Status is FiscalStatus.ReadyForFiscalization or FiscalStatus.FiscalizationFailed)
+        {
+            var validation = FiscalItemNameRules.Validate(invoice.Items);
+            if (!validation.IsValid)
+            {
+                await auditService.RecordAsync(new AuditEntry(
+                    "FISCAL_INVOICE_VALIDATION_FAILED", invoice.Id, invoice.CompanyId, correlationId,
+                    "fiscalization-engine", DateTimeOffset.UtcNow,
+                    new Dictionary<string, string?>
+                    {
+                        ["code"] = "VALIDATION_ERROR",
+                        ["fields"] = string.Join(',', validation.Errors.Select(x => x.Field)),
+                        ["errorCodes"] = string.Join(',', validation.Errors.Select(x => x.Code).Distinct())
+                    }), cancellationToken);
+                throw new FiscalValidationException(validation.Errors);
+            }
+        }
+
         var fiscalContext = await onboardingService.ResolveContextAsync(
             invoice.CompanyId,
             invoice.BusinessUnitId,

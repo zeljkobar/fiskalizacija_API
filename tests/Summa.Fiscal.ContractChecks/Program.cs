@@ -9,6 +9,7 @@ using Summa.Fiscal.Infrastructure.Persistence;
 var schemaPath = FindOfficialSchema();
 var builder = new RegisterInvoiceXmlBuilderV5();
 var validator = new FiscalXmlSchemaValidatorV5(schemaPath);
+await ItemNameChecks.RunAsync(schemaPath, CreateMinimalValidRequest(new string('A', 32), new string('B', 512)));
 await AdvanceWorkflowChecks.RunAsync(schemaPath);
 await AdvanceFinalStornoChecks.RunAsync(schemaPath);
 await OrderSummaryChecks.RunAsync(schemaPath);

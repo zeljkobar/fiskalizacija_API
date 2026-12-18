@@ -153,6 +153,8 @@ public sealed class FiscalInvoiceValidator : IFiscalInvoiceValidator
         FiscalInvoice invoice,
         ICollection<FiscalValidationError> errors)
     {
+        foreach (var error in FiscalItemNameRules.Validate(invoice.Items).Errors)
+            errors.Add(error);
         var index = 0;
         foreach (var item in invoice.Items)
         {
@@ -160,8 +162,6 @@ public sealed class FiscalInvoiceValidator : IFiscalInvoiceValidator
                 (decimal.Round(item.Quantity, 4) != item.Quantity || decimal.Round(item.UnitPrice, 4) != item.UnitPrice ||
                  decimal.Round(item.VatRate, 4) != item.VatRate || decimal.Round(item.DiscountAmount, 2) != item.DiscountAmount))
                 errors.Add(new("ORDER_ITEM_PRECISION_INVALID", $"items[{index}]", "ORDER količine, cijene i stope imaju do četiri decimale, a popust do dvije."));
-            if (string.IsNullOrWhiteSpace(item.Name))
-                errors.Add(new("ITEM_NAME_REQUIRED", $"items[{index}].name", "Naziv stavke je obavezan."));
             if (!invoice.IsSummaryCancellation && invoice.InvoiceType != InvoiceType.Summary && (invoice.InvoiceType == InvoiceType.Corrective && !invoice.IsAdvanceRestoration ? item.Quantity >= 0 : item.Quantity <= 0))
                 errors.Add(new("ITEM_QUANTITY_INVALID", $"items[{index}].quantity", invoice.InvoiceType == InvoiceType.Corrective ? "Količina potpunog storna mora biti negativna." : "Količina mora biti veća od nule."));
             if (item.UnitPrice < 0)

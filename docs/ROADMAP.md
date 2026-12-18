@@ -13,6 +13,8 @@ Status je ažuriran 22.10.2026. Lokalne dopune za avanse i ORDER/sumarne račune
 
 ## Faza 1 — Fiscal Engine MVP
 
+- [x] Lokalna provjera naziva stavke do 50 znakova prije čuvanja i slanja, HTTP 400 sa `ITEM_NAME_TOO_LONG`, audit i regresioni/XSD/API testovi; oporavak uspješnih razmjena ostaje nepromijenjen. Vidjeti [`PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md`](PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md).
+- [ ] Deployment dopune provjere naziva; klijentska forma/uvoz i eventualni odvojeni kraći fiskalni naziv su zaseban zadatak. Nema API migracije baze.
 - [x] C# solution i slojevita arhitektura.
 - [x] PostgreSQL persistence i EF migracije.
 - [x] Model računa, stavke, plaćanja i fiskalni statusi.

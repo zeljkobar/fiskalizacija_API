@@ -20,6 +20,7 @@ Ovaj direktorijum sadrži operativnu, integracionu i izvornu dokumentaciju za Su
 
 ## Integracija računa
 
+- [`PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md`](PU_NAZIV_STAVKE_MAX_50_ZNAKOVA.md) — pravilo naziva stavke, HTTP 400 ugovor, brojanje znakova i bezbjedno postupanje sa starim nacrtima; lokalno implementirano, bez produkcionog deploymenta.
 - [`ORDER_SUMMARY_WORKFLOW.md`](ORDER_SUMMARY_WORKFLOW.md) — ORDER promet, sumarni račun, djelimične/potpune korekcije, usklađenje, poništenje i zamjena, praćenje i oporavak; lokalna dopuna 22.10.2026.
 - [`ADVANCE_INVOICES.md`](ADVANCE_INVOICES.md) — bankovni avansi, rezervacije, konačni račun, obavezno umanjenje, storno konačnog računa i obnova avansa/PDV-a, praćenje i oporavak; lokalna dopuna 22.10.2026.
 - [`WEBSITE_FISCAL_API_INTEGRATION_GUIDE.md`](WEBSITE_FISCAL_API_INTEGRATION_GUIDE.md) — kako sajt kreira, fiskalizuje i prati račun.
