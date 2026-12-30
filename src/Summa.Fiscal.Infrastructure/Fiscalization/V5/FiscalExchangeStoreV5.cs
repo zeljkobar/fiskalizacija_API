@@ -34,7 +34,8 @@ public sealed record FiscalExchangeFailureV5(
     DateTimeOffset FailedAt,
     string ExceptionType,
     string Message,
-    IReadOnlyCollection<string> ExceptionChain);
+    IReadOnlyCollection<string> ExceptionChain,
+    string? HttpRequestError = null);
 
 public sealed record FiscalInvoiceExchangeEvidenceV5(
     Guid ExchangeId,
@@ -51,8 +52,13 @@ public sealed record FiscalInvoiceExchangeEvidenceV5(
     string RequestXml,
     string ResponseXml);
 
+public sealed record TlsRetryEvidence(Guid ExchangeId, Uri Endpoint, string Environment, XElement Invoice);
+
 public interface IFiscalExchangeStoreV5
 {
+    Task<TlsRetryEvidence?> ReadTlsRetryAsync(Guid companyId, Guid invoiceId, CancellationToken ct) =>
+        Task.FromResult<TlsRetryEvidence?>(null);
+
     Task<Guid> SaveRequestWithContextAsync(string xml, Guid? uuid, string correlationId, Uri endpoint, string action, ExchangeContext? context, CancellationToken ct) =>
         SaveRequestAsync(xml, uuid, correlationId, endpoint, action, ct);
     Task MarkLocalCompletionAsync(Guid id, LocalCompletion state) => Task.CompletedTask;
@@ -165,11 +171,41 @@ public sealed class FileFiscalExchangeStoreV5(
             DateTimeOffset.UtcNow,
             exception.GetType().FullName ?? exception.GetType().Name,
             exception.Message,
-            ReadExceptionChain(exception));
+            ReadExceptionChain(exception),
+            (exception as HttpRequestException)?.HttpRequestError.ToString());
         return WriteJsonAsync(
             Path.Combine(directory, "failure.metadata.json"),
             failure,
             cancellationToken);
+    }
+
+    public async Task<TlsRetryEvidence?> ReadHandshakeFailureAsync(InterruptedExchange last, CancellationToken ct)
+    {
+        var dir = GetExchangeDirectory(last.Id);
+        if (!File.Exists(Path.Combine(dir, "failure.metadata.json")) ||
+            File.Exists(Path.Combine(dir, "response.xml")) || File.Exists(Path.Combine(dir, "response.metadata.json")))
+            return null;
+        var failure = await ReadJsonAsync<FiscalExchangeFailureV5>(Path.Combine(dir, "failure.metadata.json"), ct);
+        // Legacy archives only store the .NET exception type, message and inner exception chain.
+        if (failure.ExchangeId != last.Id || failure.ExceptionType != typeof(HttpRequestException).FullName ||
+            (failure.HttpRequestError is null
+                ? failure.Message != "The SSL connection could not be established, see inner exception."
+                : failure.HttpRequestError != nameof(HttpRequestError.SecureConnectionError)) ||
+            !failure.ExceptionChain.Contains("System.IO.IOException: Received an unexpected EOF or 0 bytes from the transport stream."))
+            return null;
+        var meta = await ReadJsonAsync<FiscalExchangeRequestV5>(Path.Combine(dir, "request.metadata.json"), ct);
+        var xml = await File.ReadAllTextAsync(Path.Combine(dir, "request.xml"), ct);
+        if (meta.ExchangeId != last.Id || meta.RequestUuid != last.RequestUuid ||
+            meta.SoapAction != PuFiscalContractV5.RegisterInvoiceSoapAction ||
+            meta.Endpoint.GetLeftPart(UriPartial.Path) != last.Endpoint ||
+            meta.RequestSha256 != last.RequestHash || Sha256(xml) != last.RequestHash) return null;
+        var payload = ExchangeEvidenceReader.Payload(xml);
+        var ns = PuFiscalContractV5.Schema;
+        if (payload.Name != ns + "RegisterInvoiceRequest" ||
+            !Guid.TryParse(payload.Element(ns + "Header")?.Attribute("UUID")?.Value, out var uuid) ||
+            uuid != last.RequestUuid || payload.Elements(ns + "Invoice").SingleOrDefault() is not XElement body)
+            return null;
+        return new(last.Id, meta.Endpoint, last.Environment, body);
     }
 
     public async Task<FiscalInvoiceExchangeEvidenceV5?> ReadSuccessfulInvoiceAsync(

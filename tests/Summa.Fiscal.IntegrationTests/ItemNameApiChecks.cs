@@ -70,6 +70,17 @@ internal static class ItemNameApiChecks
         var accepted = await controller.Create(valid, default) as AcceptedAtActionResult;
         Check(accepted?.StatusCode == 202 && accepted.Value is ApiResponse<FiscalInvoiceResult> { Success: true },
             "Naziv od 50 znakova nije prihvaćen kroz postojeći API ugovor.");
+        var exchangeId = Guid.NewGuid();
+        Check(await controller.Fiscalize(old.Id, new($"FISCALIZE_TEST:{old.Id:D}", exchangeId), default)
+            is BadRequestObjectResult, "Obična potvrda ne smije odobriti ponavljanje.");
+        Check(await controller.CheckFiscalization(old.Id, default) is OkObjectResult
+            { Value: ApiResponse<FiscalReviewV5> { Data.RetryExchangeId: null } }, "Provjera nepotvrđenog nacrta.");
+        context.User = new(new ClaimsIdentity([
+            new(ApiKeyAuthenticationHandler.PermissionClaim, FiscalApiPermissions.InvoicesFiscalize),
+            new(ApiKeyAuthenticationHandler.CompanyClaim, Guid.NewGuid().ToString())], ApiKeyAuthenticationHandler.SchemeName));
+        Check(await controller.CheckFiscalization(old.Id, default) is ObjectResult { StatusCode: 403 } &&
+              await controller.Fiscalize(old.Id, new($"RETRY:{exchangeId:D}:FISCALIZE_TEST:{old.Id:D}", exchangeId), default)
+                  is ObjectResult { StatusCode: 403 }, "Druga firma ne smije provjeriti niti ponoviti fiskalizaciju.");
         Console.WriteLine("API controller/middleware: predug naziv vraća HTTP 400, VALIDATION_ERROR, polje i correlation ID; 50 znakova ostaje HTTP 202.");
 
         DefaultHttpContext Context()

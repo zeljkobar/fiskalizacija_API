@@ -723,7 +723,7 @@ static async Task VerifyTransportPersistenceAsync(FiscalDryRunResultV5 dryRun)
             throw new InvalidOperationException(
                 "Simulirana mrežna greška nije propagirana.");
         }
-        catch (HttpRequestException)
+        catch (FiscalInvoiceOperationException ex) when (ex.Code == "FISCAL_TRANSPORT_ERROR")
         {
             var failureStored = Directory
                 .EnumerateFiles(

@@ -8,6 +8,27 @@ namespace Summa.Fiscal.Persistence.Repositories;
 
 public sealed class PostgreSqlAdminDiagnosticWriter(IDbContextFactory<SummaFiscalDbContext> factory) : IAdminDiagnosticWriter
 {
+    public async Task<InterruptedExchange?> LatestInterruptedAsync(Guid companyId, Guid invoiceId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await LatestInterruptedAsync(db, companyId, invoiceId, ct);
+    }
+
+    private static async Task<InterruptedExchange?> LatestInterruptedAsync(SummaFiscalDbContext db,
+        Guid companyId, Guid invoiceId, CancellationToken ct)
+    {
+        var exchanges = db.FiscalExchanges.AsNoTracking().Where(e => e.InvoiceId == invoiceId);
+        var last = await exchanges.OrderByDescending(e => e.CreatedAt).FirstOrDefaultAsync(ct);
+        if (last is not { Operation: "RegisterInvoice", Outcome: "TransportError", Provenance: "Live",
+                EvidenceState: "RequestOnly", LocalCompletion: "Pending", HttpStatusCode: null, ResponseSha256: null,
+                FiscalIdentifier: null, CompletedAt: not null, Environment: "Test" or "Production",
+                RequestUuid: Guid uuid } || last.CompanyId != companyId ||
+            await exchanges.AnyAsync(e => e.Id != last.Id && (e.CreatedAt >= last.CreatedAt ||
+                e.Outcome == "Accepted" || e.Outcome == "Started" || e.FiscalIdentifier != null), ct))
+            return null;
+        return new(last.Id, uuid, last.RequestSha256, last.Endpoint, last.Environment);
+    }
+
     public async Task StartExchangeAsync(ExchangeStart x, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -19,6 +40,20 @@ public sealed class PostgreSqlAdminDiagnosticWriter(IDbContextFactory<SummaFisca
             var invoice = await db.FiscalInvoices.FromSqlInterpolated(
                 $"SELECT * FROM fiscal.fiscal_invoices WHERE \"Id\"={invoiceId} AND \"CompanyId\"={context.CompanyId} FOR UPDATE").SingleOrDefaultAsync(ct)
                 ?? throw new FiscalInvoiceOperationException("FISCAL_INVOICE_NOT_FOUND", "Račun nije pronađen.", 404);
+            if (context.RetryExchangeId is Guid previous)
+            {
+                // Check and reserve under the same invoice row lock as the new Started record.
+                var last = await LatestInterruptedAsync(db, context.CompanyId, invoiceId, ct);
+                if (last == null || last.Id != previous || last.Environment != snapshot!.Environment ||
+                    last.Endpoint != x.Endpoint || x.Operation != ExchangeOperation.RegisterInvoice ||
+                    invoice.Status != "FiscalizationPending" || invoice.Jikr != null ||
+                    invoice.Iic == null || invoice.Iic != context.ExpectedIic)
+                    throw new FiscalInvoiceOperationException("FISCAL_RETRY_STALE",
+                        "Pokušaj više nije aktuelan. Provjerite status računa.");
+                // Make the new attempt strictly newer even if clocks differ across instances.
+                var previousTime = await db.FiscalExchanges.Where(e => e.Id == previous).Select(e => e.CreatedAt).SingleAsync(ct);
+                if (x.StartedAt <= previousTime.AddTicks(10)) x = x with { StartedAt = previousTime.AddTicks(10) };
+            }
             if (invoice.FirstSendContextJson != null && invoice.AdminEnvironment != snapshot!.Environment)
                 throw new FiscalInvoiceOperationException("FISCAL_ENVIRONMENT_CONFLICT", "Prethodni pokušaj pripada drugom fiskalnom okruženju.", 409);
             invoice.AdminEnvironment = snapshot!.Environment;

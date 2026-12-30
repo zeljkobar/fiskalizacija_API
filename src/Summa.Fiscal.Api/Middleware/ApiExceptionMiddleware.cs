@@ -21,6 +21,8 @@ public sealed class ApiExceptionMiddleware(
         }
         catch (FiscalInvoiceOperationException exception)
         {
+            if (exception.Code is "FISCAL_TLS_ERROR" or "FISCAL_TRANSPORT_ERROR" or "FISCAL_SOAP_TIMEOUT")
+                context.Items[FiscalRequestJournal.OutcomeKey] = RequestOutcome.TransportError;
             var correlationId = GetCorrelationId(context);
             await WriteAsync(context, exception.StatusCode, ApiResponse<object>.Fail(
                 new(exception.Code, exception.Message, []), correlationId));

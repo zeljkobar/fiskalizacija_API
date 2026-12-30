@@ -236,6 +236,19 @@ public sealed class FiscalInvoicesController(
             correlationId));
     }
 
+    [HttpPost("{id:guid}/check-fiscalization")]
+    public async Task<IActionResult> CheckFiscalization(Guid id, CancellationToken cancellationToken)
+    {
+        var correlationId = GetCorrelationId();
+        var existing = await applicationService.GetAsync(id, cancellationToken);
+        if (existing == null) return NotFound(NotFoundResponse(correlationId));
+        if (!accessAuthorizer.HasAccess(User, FiscalApiPermissions.InvoicesFiscalize, existing.CompanyId))
+            return ForbiddenResponse(correlationId);
+        var review = await submissionService.ReviewAsync(id, correlationId, cancellationToken);
+        return review == null ? NotFound(NotFoundResponse(correlationId)) :
+            Ok(ApiResponse<FiscalReviewV5>.Ok(review, correlationId));
+    }
+
     [HttpPost("{id:guid}/fiscalize")]
     [ProducesResponseType(
         typeof(ApiResponse<FiscalInvoiceSubmissionResultV5>),
@@ -265,6 +278,8 @@ public sealed class FiscalInvoicesController(
         var expectedConfirmation = string.Equals(company.Environment, "Production", StringComparison.Ordinal)
             ? $"FISCALIZE_PRODUCTION:{company.Tin}:{id:D}"
             : $"FISCALIZE_TEST:{id:D}";
+        if (request.RetryExchangeId is Guid previous)
+            expectedConfirmation = $"RETRY:{previous:D}:{expectedConfirmation}";
         if (!string.Equals(request.Confirmation, expectedConfirmation, StringComparison.Ordinal))
         {
             return BadRequest(ApiResponse<object>.Fail(
@@ -277,7 +292,7 @@ public sealed class FiscalInvoicesController(
                 correlationId));
         }
 
-        var result = await submissionService.SubmitAsync(id, correlationId, cancellationToken);
+        var result = await submissionService.SubmitAsync(id, correlationId, cancellationToken, request.RetryExchangeId);
         if (result is null)
         {
             return NotFound(NotFoundResponse(correlationId));
@@ -485,7 +500,7 @@ public sealed class FiscalInvoicesController(
             correlationId));
 }
 
-public sealed record FiscalizeStoredInvoiceRequest(string Confirmation);
+public sealed record FiscalizeStoredInvoiceRequest(string Confirmation, Guid? RetryExchangeId = null);
 
 public sealed record CreateAdvanceSettlementRequest(
     Guid FinalInvoiceId, DateTimeOffset IssueDateTime,

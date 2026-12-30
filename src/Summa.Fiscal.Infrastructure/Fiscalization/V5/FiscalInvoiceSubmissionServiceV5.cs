@@ -21,12 +21,16 @@ public sealed record FiscalInvoiceSubmissionResultV5(
     string? FaultCode,
     string? FaultMessage);
 
+public sealed record FiscalReviewV5(Guid InvoiceId, FiscalStatus Status, string? Iic, Guid? RetryExchangeId);
+
 public interface IFiscalInvoiceSubmissionServiceV5
 {
+    Task<FiscalReviewV5?> ReviewAsync(Guid invoiceId, string correlationId, CancellationToken cancellationToken);
+
     Task<FiscalInvoiceSubmissionResultV5?> SubmitAsync(
         Guid invoiceId,
         string correlationId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, Guid? retryExchangeId = null);
 
     Task<FiscalInvoiceSubmissionResultV5?> RecoverAsync(
         Guid invoiceId,
@@ -46,12 +50,51 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
     ISoapEnvelopeV5 soapEnvelope,
     IRegisterInvoiceResponseParserV5 responseParser,
     IFiscalExchangeStoreV5 exchangeStore,
-    IAuditService auditService) : IFiscalInvoiceSubmissionServiceV5
+    IAuditService auditService,
+    Func<X509Certificate2, HttpMessageHandler>? handlerFactory = null,
+    Func<CompanyFiscalContext, X509Certificate2>? certificateFactory = null) : IFiscalInvoiceSubmissionServiceV5
 {
+    private async Task<FiscalInvoiceSubmissionResultV5?> RecoverIfAvailableAsync(
+        FiscalInvoice invoice, string correlationId, CancellationToken ct)
+    {
+        var matches = await exchangeStore.FindSuccessfulInvoicesByIicAsync(invoice.Iic!, ct);
+        if (matches.Count > 1)
+            throw new FiscalInvoiceOperationException("FISCAL_RECOVERY_EXCHANGE_AMBIGUOUS",
+                "Više uspješnih odgovora za isti IKOF. Potrebna je ručna provjera.");
+        return matches.Count == 0 ? null : await RecoverAsync(invoice.Id, matches.Single().ExchangeId,
+            correlationId, "fiscalization-engine:automatic-recovery", ct);
+    }
+
+    private async Task<TlsRetryEvidence?> RetryEvidenceAsync(FiscalInvoice invoice, CancellationToken ct)
+    {
+        if (invoice.Status != FiscalStatus.FiscalizationPending || invoice.Jikr != null ||
+            invoice.InvoiceType != InvoiceType.Normal || invoice.Payments.Any(p => p.PaymentType != PaymentType.BankAccount)
+            || string.IsNullOrWhiteSpace(invoice.Iic) || string.IsNullOrWhiteSpace(invoice.IicSignature)) return null;
+        var evidence = await exchangeStore.ReadTlsRetryAsync(invoice.CompanyId, invoice.Id, ct);
+        return evidence?.Invoice.Attribute("IIC")?.Value == invoice.Iic &&
+            evidence.Invoice.Attribute("IICSignature")?.Value == invoice.IicSignature ? evidence : null;
+    }
+
+    // Never submits. Only a complete archived response can change the fiscal result.
+    public async Task<FiscalReviewV5?> ReviewAsync(Guid invoiceId, string correlationId, CancellationToken cancellationToken)
+    {
+        var invoice = await repository.GetByIdAsync(invoiceId, cancellationToken);
+        if (invoice == null) return null;
+        if (invoice.Status is FiscalStatus.FiscalizationPending or FiscalStatus.FiscalizationFailed &&
+            !string.IsNullOrWhiteSpace(invoice.Iic) &&
+            await RecoverIfAvailableAsync(invoice, correlationId, cancellationToken) is { } recovered)
+            return new(invoice.Id, recovered.Status, recovered.Iic, null);
+        var evidence = await RetryEvidenceAsync(invoice, cancellationToken);
+        await auditService.RecordAsync(new AuditEntry("FISCAL_INVOICE_REVIEWED", invoice.Id, invoice.CompanyId,
+            correlationId, "fiscalization-engine", DateTimeOffset.UtcNow, new Dictionary<string, string?>
+            { ["status"] = invoice.Status.ToString(), ["retryExchangeId"] = evidence?.ExchangeId.ToString() }), cancellationToken);
+        return new(invoice.Id, invoice.Status, invoice.Iic, evidence?.ExchangeId);
+    }
+
     public async Task<FiscalInvoiceSubmissionResultV5?> SubmitAsync(
         Guid invoiceId,
         string correlationId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Guid? retryExchangeId = null)
     {
         var invoice = await repository.GetByIdAsync(invoiceId, cancellationToken);
         if (invoice is null)
@@ -59,38 +102,23 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
             return null;
         }
 
+        TlsRetryEvidence? retry = null;
         if (invoice.Status is FiscalStatus.FiscalizationFailed or FiscalStatus.FiscalizationPending &&
-            !string.IsNullOrWhiteSpace(invoice.Iic))
-        {
-            var successfulExchanges = await exchangeStore.FindSuccessfulInvoicesByIicAsync(
-                invoice.Iic,
-                cancellationToken);
-            if (successfulExchanges.Count == 1)
-            {
-                return await RecoverAsync(
-                    invoice.Id,
-                    successfulExchanges.Single().ExchangeId,
-                    correlationId,
-                    "fiscalization-engine:automatic-recovery",
-                    cancellationToken);
-            }
-            if (successfulExchanges.Count > 1)
-            {
-                throw new FiscalInvoiceOperationException(
-                    "FISCAL_RECOVERY_EXCHANGE_AMBIGUOUS",
-                    "Pronađeno je više uspješnih PU odgovora za isti IKOF. " +
-                    "Novo slanje je blokirano; oporavak mora navesti tačan exchange ID.");
-            }
-            if (invoice.Status == FiscalStatus.FiscalizationPending)
-            {
-                throw new FiscalInvoiceOperationException(
-                    "FISCALIZATION_OUTCOME_UNKNOWN",
-                    "Račun je ostao u slanju, a uspješan PU odgovor nije pronađen. " +
-                    "Novo slanje je blokirano dok se prethodni pokušaj ručno ne provjeri.");
-            }
-        }
+            !string.IsNullOrWhiteSpace(invoice.Iic) &&
+            await RecoverIfAvailableAsync(invoice, correlationId, cancellationToken) is { } recovered)
+            return recovered;
 
-        if (invoice.Status is FiscalStatus.ReadyForFiscalization or FiscalStatus.FiscalizationFailed)
+        if (retryExchangeId.HasValue && invoice.Status != FiscalStatus.Fiscalized)
+        {
+            retry = await RetryEvidenceAsync(invoice, cancellationToken);
+            if (retry == null || retry.ExchangeId != retryExchangeId)
+                throw new FiscalInvoiceOperationException("FISCAL_RETRY_STALE", "Ponovo provjerite status računa.");
+        }
+        if (invoice.Status == FiscalStatus.FiscalizationPending && retry == null)
+            throw new FiscalInvoiceOperationException("FISCALIZATION_OUTCOME_UNKNOWN",
+                "Ishod nije potvrđen. Novo slanje je blokirano do provjere.");
+
+        if (retry != null || invoice.Status is FiscalStatus.ReadyForFiscalization or FiscalStatus.FiscalizationFailed)
         {
             var validation = FiscalItemNameRules.Validate(invoice.Items);
             if (!validation.IsValid)
@@ -190,7 +218,7 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
                 null);
         }
 
-        if (invoice.Status is not (FiscalStatus.ReadyForFiscalization or FiscalStatus.FiscalizationFailed))
+        if (retry == null && invoice.Status is not (FiscalStatus.ReadyForFiscalization or FiscalStatus.FiscalizationFailed))
         {
             throw new FiscalInvoiceOperationException(
                 "INVOICE_NOT_READY_FOR_FISCALIZATION",
@@ -202,7 +230,7 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
             throw new InvalidOperationException("PU endpoint nije ispravan.");
         }
 
-        using var certificate = X509CertificateLoader.LoadPkcs12(
+        using var certificate = certificateFactory?.Invoke(fiscalContext) ?? X509CertificateLoader.LoadPkcs12(
             fiscalContext.PfxBytes,
             fiscalContext.Password,
             X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable);
@@ -227,9 +255,19 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
             officialInvoiceNumber,
             ordinalNumber,
             iic);
-        var signed = xmlSigner.SignRequest(
-            xmlBuilder.BuildUnsigned(request),
-            certificate);
+        if (retry != null)
+        {
+            request = request with { Header = request.Header with {
+                SendDateTime = ToMontenegroTime(DateTimeOffset.UtcNow),
+                SubsequentDeliveryType = PuSubsequentDeliveryTypeV5.TechnicalError } };
+        }
+        var unsigned = xmlBuilder.BuildUnsigned(request);
+        if (retry != null && (retry.Endpoint != endpoint || retry.Environment != configuration.Environment ||
+            iic.Iic != invoice.Iic || iic.IicSignature != invoice.IicSignature ||
+            !System.Xml.Linq.XNode.DeepEquals(retry.Invoice, unsigned.Root!.Element(PuFiscalContractV5.Schema + "Invoice"))))
+            throw new FiscalInvoiceOperationException("FISCAL_RETRY_MISMATCH",
+                "Podaci, IKOF ili fiskalni profil se razlikuju od prvog pokušaja. Slanje je blokirano.");
+        var signed = xmlSigner.SignRequest(unsigned, certificate);
         if (!signed.SignatureVerified)
         {
             throw new InvalidOperationException("Digitalni potpis PU zahtjeva nije validan.");
@@ -249,11 +287,23 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
                 $"Zahtjev nije prošao PU XSD: {string.Join("; ", schemaValidation.Errors.Select(x => x.Message))}");
         }
 
-        invoice.MarkFiscalizationPending(iic.Iic, iic.IicSignature);
-        await repository.UpdateAsync(invoice, cancellationToken);
+        if (retry == null)
+        {
+            invoice.MarkFiscalizationPending(iic.Iic, iic.IicSignature);
+            await repository.UpdateAsync(invoice, cancellationToken);
+        }
+        else
+        {
+            await auditService.RecordAsync(new AuditEntry("FISCAL_INVOICE_RETRY_REQUESTED", invoice.Id, invoice.CompanyId,
+                correlationId, "fiscalization-engine", DateTimeOffset.UtcNow,
+                new Dictionary<string, string?> { ["previousExchangeId"] = retry.ExchangeId.ToString(),
+                    ["iic"] = invoice.Iic }), cancellationToken);
+        }
 
         // Unknown transport outcomes remain Pending until exchange recovery or explicit resolution.
-        using var handler = new PuClientCertificateHandlerV5(certificate);
+        using var handler = handlerFactory?.Invoke(certificate) ?? new PuClientCertificateHandlerV5(certificate);
+        // A redirect must never turn an error on a second TLS handshake into retry evidence.
+        if (handler is HttpClientHandler clientHandler) clientHandler.AllowAutoRedirect = false;
         using var httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
         var puClient = new PuFiscalSoapClientV5(httpClient, soapEnvelope, responseParser, exchangeStore);
         var transport = await puClient.RegisterInvoiceAsync(
@@ -263,8 +313,12 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
             new ExchangeContext(invoice.CompanyId, invoice.Id, new(configuration.Environment, configuration.IssuerTin,
                 configuration.BusinessUnitCode, configuration.TcrCode, configuration.OperatorCode, configuration.SoftwareCode,
                 ExchangeEvidenceReader.Hash(string.Join('|', configuration.Environment, configuration.IssuerTin,
-                    configuration.BusinessUnitCode, configuration.TcrCode, configuration.OperatorCode, configuration.SoftwareCode)))),
+                    configuration.BusinessUnitCode, configuration.TcrCode, configuration.OperatorCode, configuration.SoftwareCode))),
+                retry?.ExchangeId, invoice.Iic),
             cancellationToken);
+        if (transport.Response.IsSuccess && transport.Response.RequestUuid != request.Header.Uuid)
+            throw new FiscalInvoiceOperationException("FISCALIZATION_OUTCOME_UNKNOWN",
+                "Odgovor Poreske uprave ne odgovara poslatom zahtjevu. Slanje je blokirano.");
         var fiscalizationSucceeded =
             transport.Response.IsSuccess &&
             !string.IsNullOrWhiteSpace(transport.Response.Fic);

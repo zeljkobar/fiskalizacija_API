@@ -1,3 +1,4 @@
+using Summa.Fiscal.Application.Invoices;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -89,6 +90,15 @@ public sealed class PuFiscalSoapClientV5(
                 exception is OperationCanceledException && !cancellationToken.IsCancellationRequested
                     ? new TimeoutException("Istek čekanja na PU.", exception) : exception,
                 CancellationToken.None);
+            if (exception is HttpRequestException http)
+            {
+                var tls = http.HttpRequestError == HttpRequestError.SecureConnectionError;
+                throw new FiscalInvoiceOperationException(tls ? "FISCAL_TLS_ERROR" : "FISCAL_TRANSPORT_ERROR",
+                    tls ? "Veza sa Poreskom upravom prekinuta je tokom uspostavljanja bezbjedne veze. Provjerite status istog računa."
+                        : "Veza sa Poreskom upravom je prekinuta. Ishod nije potvrđen. Provjerite status istog računa.", 502);
+            }
+            if (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                throw new FiscalInvoiceOperationException("FISCAL_SOAP_TIMEOUT", "Isteklo je čekanje na Poresku upravu. Provjerite status istog računa.", 504);
             throw;
         }
     }

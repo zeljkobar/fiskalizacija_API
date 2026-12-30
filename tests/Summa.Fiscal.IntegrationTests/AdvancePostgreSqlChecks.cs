@@ -154,6 +154,7 @@ internal static class AdvancePostgreSqlChecks
         await AdvanceFinalStornoPostgreSqlChecks.RunAsync(options, companyId, unitId, deviceId, operatorId);
         await OrderSummaryPostgreSqlChecks.RunAsync(options, companyId, unitId, deviceId, operatorId);
         await AdminReviewChecks.PostgreSqlAsync(options);
+        await TlsRetryChecks.RunAsync(options, Command(InvoiceType.Normal, 3000));
     }
 
     private static void Assert(bool condition, string message)

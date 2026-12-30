@@ -1,5 +1,8 @@
 # CURRENT STATE
 
+## Lokalna dopuna 30.12.2026. — potvrđeno ponavljanje nakon TLS prekida
+Za običan bankovni račun sa dokazanim EOF prekidom tokom TLS povezivanja uvedena je posebna potvrda uz isti IKOF. Prije slanja provjeravaju se arhiva, cijeli sadržaj računa, profil i posljednja razmjena pod zaključavanjem. Kontrolisani test sa PostgreSQL bazom i simuliranim HTTPS odgovorom potvrdio je jedno ponovljeno slanje za osam konkurentnih zahtjeva. Neodređeni ishod ostaje blokiran. Bez migracije i produkcione objave.
+
 ## Lokalna dopuna — provjera dužine naziva stavke
 
 Implementirana je zajednička Application provjera naziva stavke: obavezan naziv, najviše 50 UTF-16 kodnih jedinica, usklađeno sa lokalnim .NET validatorom zvaničnog PU `String50SType`. Predug naziv sada vraća HTTP 400 / `VALIDATION_ERROR`, sa detaljem `ITEM_NAME_TOO_LONG` i tačnim poljem `items[index].name`, umjesto dosadašnjeg pada kroz XSD i HTTP 500.

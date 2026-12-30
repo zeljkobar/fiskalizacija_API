@@ -27,6 +27,7 @@ Status je ažuriran 22.10.2026. Lokalne dopune za avanse i ORDER/sumarne račune
 - [x] QR verifikacioni URL.
 - [x] Request/response exchange storage i audit.
 - [x] Contract i integracioni testovi osnovnog toka.
+- [x] Ručno potvrđeno ponavljanje redovnog bankovnog računa nakon dokazanog TLS EOF prekida prije slanja, lokalni test sa arhivom i konkurentnim zahtjevima.
 - [ ] Automatizovani retry queue i worker.
 - [ ] Potpuni offline/naknadni tok prema PU pravilima.
 - [x] Potpuni storno sa originalnim IKOF-om, negativnim iznosima, auditom i atomskom promjenom statusa originala.

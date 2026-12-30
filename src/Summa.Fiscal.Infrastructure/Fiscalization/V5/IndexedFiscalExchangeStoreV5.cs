@@ -12,6 +12,12 @@ public sealed class IndexedFiscalExchangeStoreV5(FileFiscalExchangeStoreV5 files
     public Task<Guid> SaveRequestAsync(string xml, Guid? uuid, string correlationId, Uri endpoint, string action, CancellationToken ct) =>
         SaveRequestWithContextAsync(xml, uuid, correlationId, endpoint, action, null, ct);
 
+    public async Task<TlsRetryEvidence?> ReadTlsRetryAsync(Guid companyId, Guid invoiceId, CancellationToken ct)
+    {
+        var last = await writer.LatestInterruptedAsync(companyId, invoiceId, ct);
+        return last is null ? null : await files.ReadHandshakeFailureAsync(last, ct);
+    }
+
     public async Task<Guid> SaveRequestWithContextAsync(string xml, Guid? uuid, string correlationId, Uri endpoint, string action, ExchangeContext? context, CancellationToken ct)
     {
         var id = await files.SaveRequestAsync(xml, uuid, correlationId, endpoint, action, ct);

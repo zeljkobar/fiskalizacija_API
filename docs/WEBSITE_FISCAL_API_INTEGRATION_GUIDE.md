@@ -598,6 +598,22 @@ Codex treba da:
 
 ## 14. Retry i offline režim
 
+Za provjeru koristiti `POST /api/v1/fiscal/invoices/{id}/check-fiscalization` bez tijela.
+Obavezni su pristup firmi i pravo fiskalizacije. Provjera ne šalje poruku PU.
+Ako postoji jedan provjeren uspješan odgovor, obnavlja račun i vraća status
+`Fiscalized`. Klijent tada preuzima isti račun. Ako je posljednji pokušaj
+redovnog bankovnog računa prekinut tokom TLS povezivanja uz dokazani EOF,
+odgovor može sadržati `retryExchangeId` uz `invoiceId`, `status` i `iic`.
+
+Tek poslije nove korisničke potvrde poslati `POST /api/v1/fiscal/invoices/{id}/fiscalize`
+sa `retryExchangeId` i `confirmation` u obliku `RETRY:{retryExchangeId}:{originalnaPotvrda}`.
+Obavezna je indeksirana arhiva. API provjerava da li su isti sadržaj računa,
+potpis IKOF-a i odredište. Za naknadnu dostavu mijenja se zaglavlje zahtjeva
+(novi UUID, vrijeme slanja i `TECHNICALERROR`) i ponovo potpisuje XML.
+Zastarjela razmjena se odbija. Nejasan prekid poslije slanja, odbijenica i
+nepotpuna arhiva ne daju dozvolu za ovaj postupak.
+
+
 Ne implementirati beskonačnu petlju ponovnog slanja u browseru.
 
 Produkcioni retry treba da bude serverski i kontrolisan:
