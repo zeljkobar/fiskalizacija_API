@@ -23,6 +23,8 @@ Status je ažuriran 22.10.2026. Lokalne dopune za avanse i ORDER/sumarne račune
 - [x] EFI v5 XML builder i XSD validator.
 - [x] Digitalno potpisivanje XML-a.
 - [x] SOAP/mTLS klijent i parser odgovora.
+- [x] Lokalno provjerena priprema TLS lanca za slanje računa na Linuxu bez mrežnog preuzimanja izdavaoca klijentskog sertifikata.
+- [ ] Poslije objave provjeriti trajanje povezivanja i ishod prvog potvrđenog ponavljanja istog računa uz isti IKOF.
 - [x] Testno slanje računa i čuvanje JIKR-a.
 - [x] QR verifikacioni URL.
 - [x] Request/response exchange storage i audit.

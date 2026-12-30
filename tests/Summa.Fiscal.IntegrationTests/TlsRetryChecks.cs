@@ -69,17 +69,19 @@ internal static class TlsRetryChecks
             {
                 Interlocked.Increment(ref calls);
                 var header = request.Element(ns + "Header")!;
-                if (mode == "tls")
+                if (mode == "lost") throw new HttpRequestException("Response ended prematurely.");
+                if (mode == "timeout") throw new TaskCanceledException("Timeout.");
+                if (first == null) first = request;
+                else
                 {
-                    first = request;
+                    Check(XNode.DeepEquals(first.Element(ns + "Invoice"), request.Element(ns + "Invoice")), "Promijenjen račun.");
+                    Check(header.Attribute("SubseqDelivType")?.Value == "TECHNICALERROR" &&
+                        header.Attribute("UUID")!.Value != first.Element(ns + "Header")!.Attribute("UUID")!.Value, "Zaglavlje naknadne isporuke.");
+                }
+                if (mode == "tls")
                     throw new HttpRequestException(HttpRequestError.SecureConnectionError,
                         "The SSL connection could not be established, see inner exception.",
                         new IOException("Received an unexpected EOF or 0 bytes from the transport stream."));
-                }
-                if (mode == "lost") throw new HttpRequestException("Response ended prematurely.");
-                Check(XNode.DeepEquals(first!.Element(ns + "Invoice"), request.Element(ns + "Invoice")), "Promijenjen račun.");
-                Check(header.Attribute("SubseqDelivType")?.Value == "TECHNICALERROR" &&
-                    header.Attribute("UUID")!.Value != first.Element(ns + "Header")!.Attribute("UUID")!.Value, "Zaglavlje naknadne isporuke.");
                 return new(HttpStatusCode.OK) { Content = new StringContent(
                     $"""<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><RegisterInvoiceResponse xmlns="{ns}" Id="Response" Version="1"><Header UUID="{Guid.NewGuid()}" RequestUUID="{header.Attribute("UUID")!.Value}" SendDateTime="2026-10-22T14:00:00+02:00"/><FIC>{fic}</FIC></RegisterInvoiceResponse></soap:Body></soap:Envelope>""") };
             }
@@ -132,27 +134,41 @@ internal static class TlsRetryChecks
             profile = original with { Company = original.Company with { Environment = "Production" } };
             Check(await Submit(previous) == "FISCAL_RETRY_MISMATCH" && calls == 1, "Promijenjeno okruženje.");
             profile = original;
+            Check(await Submit(previous) == "FISCAL_TLS_ERROR" && calls == 2, "Drugi TLS prekid.");
+            var second = await Review();
+            var latest = second.RetryExchangeId ?? throw new InvalidOperationException("Nema nove potvrde.");
+            Check(second.Iic == review.Iic && latest != previous &&
+                await Submit(previous) == "FISCAL_RETRY_STALE" && calls == 2, "Stara potvrda nakon drugog prekida.");
             mode = "success";
-            var attempts = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Submit(previous)));
-            Check(calls == 2 && attempts.Contains(fic.ToString()) &&
+            var attempts = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Submit(latest)));
+            Check(calls == 3 && attempts.Contains(fic.ToString()) &&
                 attempts.All(x => x == fic.ToString() || x == "FISCAL_RETRY_STALE"), "Paralelna slanja: " + string.Join(",", attempts));
-            Check(await Submit(previous) == fic.ToString() && (await Review()).RetryExchangeId == null && calls == 2,
+            Check(await Submit(latest) == fic.ToString() && (await Review()).RetryExchangeId == null && calls == 3,
                 "Ponovljena fiskalizacija.");
             await using (var db = new SummaFiscalDbContext(options))
             {
                 var row = await db.FiscalInvoices.SingleAsync(x => x.Id == id);
                 Check(row.Iic == review.Iic && row.Jikr == fic.ToString() &&
-                    await db.FiscalExchanges.CountAsync(x => x.InvoiceId == id) == 2, "Identitet računa.");
+                    await db.FiscalExchanges.CountAsync(x => x.InvoiceId == id) == 3, "Identitet računa.");
                 // Simulate lost local completion after the response was archived.
                 row.Status = "FiscalizationPending"; row.Jikr = null;
                 await db.SaveChangesAsync();
             }
-            Check((await Review()).Status.ToString() == "Fiscalized" && calls == 2, "Oporavak bez slanja.");
+            Check((await Review()).Status.ToString() == "Fiscalized" && calls == 3, "Oporavak bez slanja.");
             id = await Create();
+            first = null;
+            mode = "tls";
+            Check(await Submit() == "FISCAL_TLS_ERROR", "Prvi prekid prije neizvjesnog ishoda.");
+            var used = (await Review()).RetryExchangeId ?? throw new InvalidOperationException("Nema potvrde.");
             mode = "lost";
-            Check(await Submit() == "FISCAL_TRANSPORT_ERROR" && (await Review()).RetryExchangeId == null &&
-                await Submit(previous) == "FISCAL_RETRY_STALE" && calls == 3, "Neizvjestan ishod.");
-            Console.WriteLine("TLS retry: 8 paralelnih potvrda, 1 ponovljeno slanje, isti IKOF i oporavak iz arhive.");
+            Check(await Submit(used) == "FISCAL_TRANSPORT_ERROR" && (await Review()).RetryExchangeId == null &&
+                await Submit(used) == "FISCAL_RETRY_STALE" && await Submit() == "FISCALIZATION_OUTCOME_UNKNOWN" &&
+                calls == 5, "Izgubljeni odgovor ne smije ponovo aktivirati prethodnu potvrdu.");
+            id = await Create();
+            mode = "timeout";
+            Check(await Submit() == "FISCAL_SOAP_TIMEOUT" && (await Review()).RetryExchangeId == null &&
+                await Submit() == "FISCALIZATION_OUTCOME_UNKNOWN" && calls == 6, "Istek čekanja ne dozvoljava ponavljanje.");
+            Console.WriteLine("TLS retry: 2 prekida, 8 paralelnih potvrda, 1 slanje nakon potvrde, isti IKOF i oporavak iz arhive.");
         }
         finally { dir.Delete(true); }
     }

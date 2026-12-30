@@ -1,5 +1,13 @@
 # CURRENT STATE
 
+## Lokalna dopuna 30.12.2026. — TLS pri slanju računa na Linuxu
+
+Na izolovanom Linuxu sa .NET 10 i probnim sertifikatom bez lokalnog izdavaoca prethodni klijent je poslije TCP povezivanja pokušao da preuzme izdavaoca preko AIA. Dok je taj zahtjev čekao, probni server je zatvorio vezu prije prve TLS poruke. Poslije oko 15 sekundi klijent je prijavio SecureConnectionError i EOF. Ovo je reprodukcija mogućeg uzroka. Za potvrdu na produkciji nedostaje direktan trag AIA zahtjeva.
+
+Za RegisterInvoice na Linuxu klijent sada priprema svoj TLS lanac prije povezivanja, iz lokalno dostupnih sertifikata i PFX paketa, uz isključeno preuzimanje izdavalaca za taj lanac. Potpisni sertifikat ostaje isti. Provjera povjerenja i imena servera, zabrana preusmjeravanja i ručna potvrda ponavljanja ostaju na snazi. Nema automatskog ponavljanja, migracije ni izmjene mrežnih pravila.
+
+Lokalno su provjereni TLS i mTLS preko loopback veze, nedostupan izdavalac, nepouzdan server, pogrešno ime servera, HTTP 307, potpis i XSD. PostgreSQL test pokriva dva uzastopna prekida, zastarjelu potvrdu i osam istovremenih potvrda sa jednim dodatnim slanjem istog računa. Gubitak odgovora na ponovljeno slanje blokira dalji pokušaj. Sačuvani uspješan odgovor se oporavlja bez slanja. Produkcija i stvarni računi nijesu mijenjani.
+
 ## Lokalna dopuna 30.12.2026. — potvrđeno ponavljanje nakon TLS prekida
 Za običan bankovni račun sa dokazanim EOF prekidom tokom TLS povezivanja uvedena je posebna potvrda uz isti IKOF. Prije slanja provjeravaju se arhiva, cijeli sadržaj računa, profil i posljednja razmjena pod zaključavanjem. Kontrolisani test sa PostgreSQL bazom i simuliranim HTTPS odgovorom potvrdio je jedno ponovljeno slanje za osam konkurentnih zahtjeva. Neodređeni ishod ostaje blokiran. Bez migracije i produkcione objave.
 

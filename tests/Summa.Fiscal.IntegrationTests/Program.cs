@@ -67,6 +67,7 @@ AdminReviewChecks.AuthorizationAndCalendar();
 await AdminReviewChecks.PlatformReaderAsync();
 await AdminReviewChecks.RequestJournalAsync();
 await ItemNameApiChecks.RunAsync();
+await LinuxInvoiceTlsChecks.RunAsync();
 await AdvancePostgreSqlChecks.RunAsync();
 
 static async Task VerifyAdvanceEndpointPermissionsAsync()

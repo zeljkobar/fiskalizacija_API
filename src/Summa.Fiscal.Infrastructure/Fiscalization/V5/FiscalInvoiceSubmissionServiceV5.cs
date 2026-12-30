@@ -287,6 +287,13 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
                 $"Zahtjev nije prošao PU XSD: {string.Join("; ", schemaValidation.Errors.Select(x => x.Message))}");
         }
 
+        using var handler = handlerFactory?.Invoke(certificate) ??
+            PuClientCertificateHandlerV5.CreateForInvoice(certificate, fiscalContext.PfxBytes, fiscalContext.Password);
+        // A redirect must never turn an error on a second TLS handshake into retry evidence.
+        if (handler is HttpClientHandler clientHandler) clientHandler.AllowAutoRedirect = false;
+        if (handler is SocketsHttpHandler socketsHandler) socketsHandler.AllowAutoRedirect = false;
+
+        // Unknown transport outcomes remain Pending until exchange recovery or explicit resolution.
         if (retry == null)
         {
             invoice.MarkFiscalizationPending(iic.Iic, iic.IicSignature);
@@ -300,10 +307,6 @@ public sealed class FiscalInvoiceSubmissionServiceV5(
                     ["iic"] = invoice.Iic }), cancellationToken);
         }
 
-        // Unknown transport outcomes remain Pending until exchange recovery or explicit resolution.
-        using var handler = handlerFactory?.Invoke(certificate) ?? new PuClientCertificateHandlerV5(certificate);
-        // A redirect must never turn an error on a second TLS handshake into retry evidence.
-        if (handler is HttpClientHandler clientHandler) clientHandler.AllowAutoRedirect = false;
         using var httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
         var puClient = new PuFiscalSoapClientV5(httpClient, soapEnvelope, responseParser, exchangeStore);
         var transport = await puClient.RegisterInvoiceAsync(

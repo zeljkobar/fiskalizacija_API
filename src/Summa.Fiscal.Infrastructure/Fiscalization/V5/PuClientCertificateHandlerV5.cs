@@ -1,3 +1,4 @@
+using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Summa.Fiscal.Infrastructure.Certificates;
 
@@ -21,6 +22,35 @@ public sealed class PuClientCertificateHandlerV5 : HttpClientHandler
     {
         _certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
         Configure();
+    }
+
+    public static HttpMessageHandler CreateForInvoice(X509Certificate2 signingCertificate, byte[] pfx, string password)
+    {
+        if (!OperatingSystem.IsLinux())
+            return new PuClientCertificateHandlerV5(signingCertificate) { AllowAutoRedirect = false };
+
+        // On Linux the default handler can fetch a missing issuer via AIA after TCP
+        // connect, before ClientHello. Build only the client chain offline. Keep
+        // LoadPkcs12's original signing identity even for PFXs with multiple keys.
+        var bundle = X509CertificateLoader.LoadPkcs12Collection(pfx, password, X509KeyStorageFlags.EphemeralKeySet);
+        try
+        {
+            var issuers = new X509Certificate2Collection();
+            foreach (var certificate in bundle)
+                if (!certificate.HasPrivateKey && !certificate.Equals(signingCertificate))
+                    issuers.Add(certificate);
+
+            var context = SslStreamCertificateContext.Create(signingCertificate, issuers, offline: true);
+            return new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                SslOptions = new SslClientAuthenticationOptions { ClientCertificateContext = context }
+            };
+        }
+        finally
+        {
+            foreach (var certificate in bundle) certificate.Dispose();
+        }
     }
 
     private void Configure()
